@@ -27,6 +27,9 @@ struct SettingsView: View {
                 // -- Server Settings --
                 serverSection
 
+                // -- AI Provider --
+                aiProviderSection
+
                 // -- Modes --
                 modesSection
 
@@ -103,6 +106,34 @@ struct SettingsView: View {
                     .shadow(color: isConnected ? .green.opacity(0.5) : .clear, radius: 4)
             }
             .padding(.vertical, 4)
+        }
+    }
+
+    private var aiProviderSection: some View {
+        Section {
+            Picker("Provider", selection: $config.aiProvider) {
+                ForEach(AIProvider.allCases) { provider in
+                    Text(provider.displayName).tag(provider)
+                }
+            }
+
+            HStack(spacing: 14) {
+                settingIcon("cpu", color: .purple)
+                Text("Model (Optional)")
+                Spacer()
+                TextField(
+                    config.aiProvider == .openai ? "gpt-4o" : "claude-sonnet-4-20250514",
+                    text: $config.aiModel
+                )
+                .multilineTextAlignment(.trailing)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("AI Provider")
+        } footer: {
+            Text("Choose Claude (Anthropic) or ChatGPT (OpenAI). ChatGPT routes through the Gateway server.")
         }
     }
 
