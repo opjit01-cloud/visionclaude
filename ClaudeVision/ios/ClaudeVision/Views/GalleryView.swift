@@ -1,11 +1,16 @@
 import SwiftUI
 import AVKit
+import PhotosUI
+import UniformTypeIdentifiers
 
 struct GalleryView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var items: [MediaItem] = []
     @State private var selectedItem: MediaItem?
     @State private var thumbnails: [String: UIImage] = [:]
+    @State private var pickedItem: PhotosPickerItem?
+    @State private var isImporting = false
+    @State private var importError: String?
 
     private let columns = [
         GridItem(.flexible(), spacing: 10),
@@ -23,7 +28,7 @@ struct GalleryView: View {
                             .foregroundStyle(Color.anthropicOrange)
                         Text("No Glasses Media Yet")
                             .font(.headline)
-                        Text("Use Photo or Rec on the main screen to capture enhanced Ray-Ban Meta photos and videos, then view and edit them here.")
+                        Text("Use Photo or Rec on the main screen, or tap Import to bring your native Ray-Ban Meta videos/photos from iPhone Photos for 4K Night De-Grain editing.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -32,6 +37,12 @@ struct GalleryView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ScrollView {
+                        if let importError {
+                            Text(importError)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                                .padding(.horizontal)
+                        }
                         LazyVGrid(columns: columns, spacing: 10) {
                             ForEach(items) { item in
                                 Button {
@@ -87,10 +98,48 @@ struct GalleryView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Done") { dismiss() }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if isImporting {
+                        ProgressView()
+                    } else {
+                        PhotosPicker(selection: $pickedItem, matching: .any(of: [.videos, .images])) {
+                            Label("Import", systemImage: "square.and.arrow.down")
+                        }
+                    }
+                }
             }
             .onAppear { reload() }
+            .onChange(of: pickedItem) { _, newItem in
+                guard let newItem else { return }
+                importFromPhotos(newItem)
+            }
             .sheet(item: $selectedItem, onDismiss: { reload() }) { item in
                 MediaEditorView(item: item)
+            }
+        }
+    }
+
+    private func importFromPhotos(_ item: PhotosPickerItem) {
+        isImporting = true
+        importError = nil
+        Task {
+            defer {
+                DispatchQueue.main.async {
+                    isImporting = false
+                    pickedItem = nil
+                }
+            }
+            do {
+                if let data = try await item.loadTransferable(type: Data.self) {
+                    let isVideo = item.supportedContentTypes.contains { $0.conforms(to: .movie) || $0.conforms(to: .video) }
+                    let ext = isVideo ? "mp4" : "jpg"
+                    _ = try MediaStorageManager.shared.importMedia(data: data, fileExtension: ext)
+                    DispatchQueue.main.async { reload() }
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    importError = "Import failed: \(error.localizedDescription)"
+                }
             }
         }
     }
@@ -145,21 +194,29 @@ struct MediaEditorView: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 300)
+                .frame(height: 280)
 
                 if let statusMessage {
                     Text(statusMessage)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.green)
+                        .foregroundStyle(statusMessage.hasPrefix("Error") ? .red : .green)
                         .padding(.vertical, 6)
                 }
 
                 // Edit Controls
                 Form {
-                    Section("Framing & De-Grain") {
+                    Section("Framing, 4K Export & De-Grain") {
                         Picker("Orientation", selection: $edits.orientation) {
                             ForEach(ShootOrientation.allCases) { o in
                                 Text(o.displayName).tag(o)
+                            }
+                        }
+
+                        if item.kind == .video {
+                            Picker("Export Quality", selection: $edits.resolution) {
+                                ForEach(VideoResolutionPreset.allCases) { res in
+                                    Text(res.displayName).tag(res)
+                                }
                             }
                         }
 
@@ -174,7 +231,7 @@ struct MediaEditorView: View {
                     }
                 }
             }
-            .navigationTitle(item.kind == .video ? "Edit Video" : "Edit Photo")
+            .navigationTitle(item.kind == .video ? "Edit Video (4K)" : "Edit Photo")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -259,7 +316,7 @@ struct MediaEditorView: View {
                 isExporting = false
                 switch result {
                 case .success:
-                    statusMessage = "Exported edited video to Gallery & Photos!"
+                    statusMessage = "Exported \(edits.resolution.displayName) video to Gallery & Photos!"
                 case .failure(let err):
                     statusMessage = "Error: \(err.localizedDescription)"
                 }
