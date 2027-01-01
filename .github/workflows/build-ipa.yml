@@ -29,9 +29,13 @@ jobs:
             sed -i '' "s/com.claudevision.app/${BUNDLE_ID}/g" project.yml ClaudeVision.xcodeproj/project.pbxproj
           fi
 
-      - name: Pin Meta DAT SDK to 0.5.0 and resolve Swift Packages
+      - name: Regenerate Xcode project and pin Meta DAT SDK to 0.5.0
         working-directory: ClaudeVision/ios
         run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen generate
           sed -i '' 's/kind = upToNextMajorVersion;/kind = exactVersion;/g; s/minimumVersion = 0.5.0;/version = 0.5.0;/g' ClaudeVision.xcodeproj/project.pbxproj
           xcodebuild -resolvePackageDependencies \
             -project ClaudeVision.xcodeproj \
