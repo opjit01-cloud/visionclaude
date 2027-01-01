@@ -55,18 +55,9 @@ struct ContentView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 4)
 
-                // -- Mode Selector Bar --
-                modeSelector
+                // -- Quick Control Bar (Connect Glasses / AI Provider / De-Grain) --
+                quickControlBar
                     .padding(.top, 6)
-
-                // -- Quick Actions (shown briefly on mode change) --
-                if showQuickActions {
-                    quickActionBar
-                        .padding(.horizontal, 12)
-                        .padding(.top, 6)
-                        .opacity(quickActionsOpacity)
-                        .transition(.opacity)
-                }
 
                 Spacer()
 
@@ -161,10 +152,8 @@ struct ContentView: View {
         .task {
             guard !hasRequestedPermissions else { return }
             hasRequestedPermissions = true
-            let authorized = await viewModel.speechManager.requestAuthorization()
-            if authorized {
-                await viewModel.connect()
-            }
+            await viewModel.connect()
+            _ = await viewModel.speechManager.requestAuthorization()
         }
     }
 
@@ -205,6 +194,87 @@ struct ContentView: View {
                     }
                 }
             }
+        }
+    }
+
+    // MARK: - Quick Control Bar
+
+    private var quickControlBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                // Easy Connect Glasses Button
+                Button {
+                    triggerHaptic(.medium)
+                    if viewModel.activeFrameSource != .rayBan {
+                        viewModel.activeFrameSource = .rayBan
+                    }
+                    if !viewModel.rayBanManager.isRegistered {
+                        Task { await viewModel.connectGlasses() }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: viewModel.activeFrameSource == .rayBan && viewModel.frameSourceStatus.isConnected ? "eyeglasses" : "link.circle.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(viewModel.activeFrameSource == .rayBan && viewModel.frameSourceStatus.isConnected ? "Glasses Connected" : "Connect Glasses")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(
+                        Capsule()
+                            .fill(viewModel.activeFrameSource == .rayBan && viewModel.frameSourceStatus.isConnected ? Color.green.opacity(0.8) : Color.anthropicOrange.opacity(0.9))
+                    )
+                }
+                .buttonStyle(.plain)
+
+                // Claude / ChatGPT Quick Toggle
+                Button {
+                    triggerHaptic(.light)
+                    viewModel.config.aiProvider = viewModel.config.aiProvider == .anthropic ? .openai : .anthropic
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(viewModel.config.aiProvider == .anthropic ? "Claude" : "ChatGPT")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(
+                        Capsule()
+                            .fill(viewModel.config.aiProvider == .anthropic ? Color.orange.opacity(0.75) : Color.teal.opacity(0.8))
+                    )
+                }
+                .buttonStyle(.plain)
+
+                // Night De-Grain Quick Cycle
+                Button {
+                    triggerHaptic(.light)
+                    switch viewModel.config.deGrainPreset {
+                    case .nightDeGrain: viewModel.config.deGrainPreset = .proClean
+                    case .proClean: viewModel.config.deGrainPreset = .off
+                    case .off, .natural: viewModel.config.deGrainPreset = .nightDeGrain
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "moon.stars.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(viewModel.config.deGrainPreset.displayName)
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(
+                        Capsule()
+                            .fill(viewModel.config.deGrainPreset == .off ? Color.white.opacity(0.15) : Color.purple.opacity(0.75))
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16)
         }
     }
 
