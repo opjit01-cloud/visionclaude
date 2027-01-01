@@ -529,19 +529,27 @@ final class MediaStorageManager {
         }
         return nil
     }
+
+    func importMedia(data: Data, fileExtension: String) throws -> URL {
+        let fileName = "Jeet_Import_\(Int(Date().timeIntervalSince1970)).\(fileExtension)"
+        let destURL = mediaDirectory.appendingPathComponent(fileName)
+        try data.write(to: destURL)
+        return destURL
+    }
 }
 
 struct MediaEditSettings {
     var orientation: ShootOrientation = .fullWide
-    var deGrainStrength: Double = 0.5
-    var sharpness: Double = 0.45
+    var resolution: VideoResolutionPreset = .uhd4k
+    var deGrainStrength: Double = 0.55
+    var sharpness: Double = 0.5
     var exposure: Double = 0.0
-    var contrast: Double = 1.0
-    var saturation: Double = 1.0
+    var contrast: Double = 1.05
+    var saturation: Double = 1.05
 }
 
 extension VideoEnhancer {
-    func applyEdits(to ciInput: CIImage, edits: MediaEditSettings) -> CIImage {
+    func applyEdits(to ciInput: CIImage, edits: MediaEditSettings, targetSize: CGSize? = nil) -> CIImage {
         var image = normalizeOrigin(ciInput)
         image = applyOrientationCrop(image, orientation: edits.orientation)
 
@@ -573,6 +581,10 @@ extension VideoEnhancer {
             if let out = sharp.outputImage { image = out }
         }
 
+        if let targetSize {
+            image = scaleToExactSize(image, targetSize: targetSize)
+        }
+
         return normalizeOrigin(image)
     }
 
@@ -584,47 +596,158 @@ extension VideoEnhancer {
     }
 
     func exportEditedVideo(sourceURL: URL, edits: MediaEditSettings, completion: @escaping (Result<URL, Error>) -> Void) {
-        let asset = AVAsset(url: sourceURL)
-        let outName = "Jeet_Edited_\(Int(Date().timeIntervalSince1970)).mp4"
-        let outURL = MediaStorageManager.shared.mediaDirectory.appendingPathComponent(outName)
-        if FileManager.default.fileExists(atPath: outURL.path) {
-            try? FileManager.default.removeItem(at: outURL)
-        }
-
-        let composition = AVVideoComposition(asset: asset) { [weak self] request in
-            guard let self else {
-                request.finish(with: request.sourceImage, context: nil)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            let asset = AVAsset(url: sourceURL)
+            guard let videoTrack = asset.tracks(withMediaType: .video).first else {
+                DispatchQueue.main.async {
+                    completion(.failure(NSError(domain: "VideoEditor", code: -1, userInfo: [NSLocalizedDescriptionKey: "No video track found"])))
+                }
                 return
             }
-            let output = self.applyEdits(to: request.sourceImage, edits: edits)
-            request.finish(with: output, context: self.context)
-        }
 
-        guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else {
-            completion(.failure(NSError(domain: "VideoEditor", code: -1, userInfo: [NSLocalizedDescriptionKey: "Cannot create video exporter"])))
-            return
-        }
-        exporter.outputURL = outURL
-        exporter.outputFileType = .mp4
-        exporter.videoComposition = composition
+            let dims = edits.resolution.dimensions(for: edits.orientation)
+            let targetSize = CGSize(width: dims.width, height: dims.height)
+            let outName = "Jeet_4K_\(Int(Date().timeIntervalSince1970)).mp4"
+            let outURL = MediaStorageManager.shared.mediaDirectory.appendingPathComponent(outName)
+            if FileManager.default.fileExists(atPath: outURL.path) {
+                try? FileManager.default.removeItem(at: outURL)
+            }
 
-        exporter.exportAsynchronously {
-            DispatchQueue.main.async {
-                if exporter.status == .completed {
-                    PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-                        if status == .authorized || status == .limited {
-                            PHPhotoLibrary.shared().performChanges({
-                                PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: outURL)
-                            }) { _, _ in
-                                DispatchQueue.main.async { completion(.success(outURL)) }
+            do {
+                let reader = try AVAssetReader(asset: asset)
+                let readerOutputSettings: [String: Any] = [
+                    kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                    kCVPixelBufferMetalCompatibilityKey as String: true
+                ]
+                let videoOutput = AVAssetReaderTrackOutput(track: videoTrack, outputSettings: readerOutputSettings)
+                videoOutput.alwaysCopiesSampleData = false
+                reader.add(videoOutput)
+
+                var audioOutput: AVAssetReaderTrackOutput?
+                if let audioTrack = asset.tracks(withMediaType: .audio).first {
+                    let aOut = AVAssetReaderTrackOutput(track: audioTrack, outputSettings: nil)
+                    if reader.canAdd(aOut) {
+                        reader.add(aOut)
+                        audioOutput = aOut
+                    }
+                }
+
+                let writer = try AVAssetWriter(outputURL: outURL, fileType: .mp4)
+                let bitrate: Int
+                switch edits.resolution {
+                case .native: bitrate = 14_000_000
+                case .uhd3k: bitrate = 28_000_000
+                case .uhd4k: bitrate = 45_000_000
+                }
+                let writerSettings: [String: Any] = [
+                    AVVideoCodecKey: AVVideoCodecType.hevc,
+                    AVVideoWidthKey: dims.width,
+                    AVVideoHeightKey: dims.height,
+                    AVVideoCompressionPropertiesKey: [
+                        AVVideoAverageBitRateKey: bitrate,
+                        AVVideoExpectedSourceFrameRateKey: 30
+                    ]
+                ]
+                let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: writerSettings)
+                videoInput.expectsMediaDataInRealTime = false
+                let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+                    assetWriterInput: videoInput,
+                    sourcePixelBufferAttributes: [
+                        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                        kCVPixelBufferWidthKey as String: dims.width,
+                        kCVPixelBufferHeightKey as String: dims.height,
+                        kCVPixelBufferMetalCompatibilityKey as String: true
+                    ]
+                )
+                writer.add(videoInput)
+
+                var audioInput: AVAssetWriterInput?
+                if audioOutput != nil {
+                    let aIn = AVAssetWriterInput(mediaType: .audio, outputSettings: nil)
+                    aIn.expectsMediaDataInRealTime = false
+                    if writer.canAdd(aIn) {
+                        writer.add(aIn)
+                        audioInput = aIn
+                    }
+                }
+
+                reader.startReading()
+                writer.startWriting()
+                writer.startSession(atSourceTime: .zero)
+
+                let preferredTransform = videoTrack.preferredTransform
+                let group = DispatchGroup()
+
+                group.enter()
+                let vQueue = DispatchQueue(label: "com.jeet.export.video")
+                videoInput.requestMediaDataWhenReady(on: vQueue) {
+                    while videoInput.isReadyForMoreMediaData {
+                        if let sample = videoOutput.copyNextSampleBuffer(),
+                           let srcBuffer = CMSampleBufferGetImageBuffer(sample) {
+                            let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+                            let ciSource = CIImage(cvPixelBuffer: srcBuffer).transformed(by: preferredTransform)
+                            let processed = self.applyEdits(to: ciSource, edits: edits, targetSize: targetSize)
+
+                            var dstBuffer: CVPixelBuffer?
+                            if let pool = adaptor.pixelBufferPool {
+                                CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &dstBuffer)
+                            }
+                            if let dst = dstBuffer {
+                                self.context.render(
+                                    processed,
+                                    to: dst,
+                                    bounds: CGRect(origin: .zero, size: targetSize),
+                                    colorSpace: CGColorSpaceCreateDeviceRGB()
+                                )
+                                adaptor.append(dst, withPresentationTime: pts)
                             }
                         } else {
-                            DispatchQueue.main.async { completion(.success(outURL)) }
+                            videoInput.markAsFinished()
+                            group.leave()
+                            break
                         }
                     }
-                } else {
-                    completion(.failure(exporter.error ?? NSError(domain: "VideoEditor", code: -2, userInfo: [NSLocalizedDescriptionKey: "Video export failed"])))
                 }
+
+                if let aOut = audioOutput, let aIn = audioInput {
+                    group.enter()
+                    let aQueue = DispatchQueue(label: "com.jeet.export.audio")
+                    aIn.requestMediaDataWhenReady(on: aQueue) {
+                        while aIn.isReadyForMoreMediaData {
+                            if let sample = aOut.copyNextSampleBuffer() {
+                                aIn.append(sample)
+                            } else {
+                                aIn.markAsFinished()
+                                group.leave()
+                                break
+                            }
+                        }
+                    }
+                }
+
+                group.wait()
+                writer.finishWriting {
+                    if writer.status == .completed {
+                        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+                            if status == .authorized || status == .limited {
+                                PHPhotoLibrary.shared().performChanges({
+                                    PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: outURL)
+                                }) { _, _ in
+                                    DispatchQueue.main.async { completion(.success(outURL)) }
+                                }
+                            } else {
+                                DispatchQueue.main.async { completion(.success(outURL)) }
+                            }
+                        }
+                    } else {
+                        DispatchQueue.main.async {
+                            completion(.failure(writer.error ?? NSError(domain: "VideoEditor", code: -2, userInfo: [NSLocalizedDescriptionKey: "Video export failed"])))
+                        }
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async { completion(.failure(error)) }
             }
         }
     }
