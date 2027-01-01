@@ -24,23 +24,17 @@ struct SettingsView: View {
                 // -- Connection Status --
                 connectionStatusSection
 
-                // -- Server Settings --
-                serverSection
-
                 // -- AI Provider --
                 aiProviderSection
-
-                // -- Modes --
-                modesSection
-
-                // -- Camera Source --
-                cameraSection
 
                 // -- Meta Ray-Ban Glasses --
                 rayBanSection
 
                 // -- Ray-Ban Video & De-Grain --
                 rayBanVideoSection
+
+                // -- Camera Source --
+                cameraSection
 
                 // -- Voice & Speech --
                 voiceSection
