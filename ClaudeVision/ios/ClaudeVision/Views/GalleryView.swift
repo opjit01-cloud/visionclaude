@@ -172,6 +172,8 @@ struct MediaEditorView: View {
     @State private var edits = MediaEditSettings()
     @State private var sourceImage: UIImage?
     @State private var previewImage: UIImage?
+    @State private var player: AVPlayer?
+    @State private var showEditedFramePreview = false
     @State private var isExporting = false
     @State private var statusMessage: String?
 
@@ -183,14 +185,42 @@ struct MediaEditorView: View {
                 // Preview / Video Player
                 ZStack {
                     Color.black
-                    if item.kind == .video {
-                        VideoPlayer(player: AVPlayer(url: item.url))
+                    if item.kind == .video && !showEditedFramePreview {
+                        if let player {
+                            VideoPlayer(player: player)
+                        } else {
+                            ProgressView()
+                        }
                     } else if let img = previewImage ?? sourceImage {
                         Image(uiImage: img)
                             .resizable()
                             .scaledToFit()
                     } else {
                         ProgressView()
+                    }
+
+                    if item.kind == .video {
+                        VStack {
+                            HStack {
+                                Spacer()
+                                Button {
+                                    showEditedFramePreview.toggle()
+                                    if showEditedFramePreview {
+                                        player?.pause()
+                                        updatePreview()
+                                    }
+                                } label: {
+                                    Text(showEditedFramePreview ? "Play Video" : "Preview Edits")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(.black.opacity(0.75), in: Capsule())
+                                }
+                                .padding(8)
+                            }
+                            Spacer()
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -252,13 +282,22 @@ struct MediaEditorView: View {
                 }
             }
             .onAppear { loadSource() }
-            .onChange(of: edits.orientation) { _, _ in updatePreview() }
-            .onChange(of: edits.deGrainStrength) { _, _ in updatePreview() }
-            .onChange(of: edits.sharpness) { _, _ in updatePreview() }
-            .onChange(of: edits.exposure) { _, _ in updatePreview() }
-            .onChange(of: edits.contrast) { _, _ in updatePreview() }
-            .onChange(of: edits.saturation) { _, _ in updatePreview() }
+            .onDisappear { player?.pause() }
+            .onChange(of: edits.orientation) { _, _ in onEditChanged() }
+            .onChange(of: edits.deGrainStrength) { _, _ in onEditChanged() }
+            .onChange(of: edits.sharpness) { _, _ in onEditChanged() }
+            .onChange(of: edits.exposure) { _, _ in onEditChanged() }
+            .onChange(of: edits.contrast) { _, _ in onEditChanged() }
+            .onChange(of: edits.saturation) { _, _ in onEditChanged() }
         }
+    }
+
+    private func onEditChanged() {
+        if item.kind == .video {
+            showEditedFramePreview = true
+            player?.pause()
+        }
+        updatePreview()
     }
 
     private func sliderRow(title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
@@ -278,11 +317,20 @@ struct MediaEditorView: View {
         if item.kind == .photo {
             sourceImage = UIImage(contentsOfFile: item.url.path)
             updatePreview()
+        } else {
+            player = AVPlayer(url: item.url)
+            DispatchQueue.global(qos: .userInitiated).async {
+                let thumb = MediaStorageManager.shared.generateVideoThumbnail(url: item.url)
+                DispatchQueue.main.async {
+                    sourceImage = thumb
+                    updatePreview()
+                }
+            }
         }
     }
 
     private func updatePreview() {
-        guard item.kind == .photo, let src = sourceImage else { return }
+        guard let src = sourceImage else { return }
         DispatchQueue.global(qos: .userInitiated).async {
             let rendered = enhancer.renderEditedPhoto(src, edits: edits)
             DispatchQueue.main.async {
