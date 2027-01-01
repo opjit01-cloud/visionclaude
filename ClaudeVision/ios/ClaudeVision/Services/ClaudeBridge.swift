@@ -237,8 +237,10 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
     }
 
     func checkHealth() async throws -> HealthResponse {
-        let url = config.healthURL
-        let (data, _) = try await URLSession.shared.data(from: url)
+        var request = URLRequest(url: config.healthURL)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = 10
+        let (data, _) = try await URLSession.shared.data(for: request)
         return try JSONDecoder().decode(HealthResponse.self, from: data)
     }
 
