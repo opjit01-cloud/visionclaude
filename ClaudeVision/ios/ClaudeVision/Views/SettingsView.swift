@@ -39,6 +39,9 @@ struct SettingsView: View {
                 // -- Meta Ray-Ban Glasses --
                 rayBanSection
 
+                // -- Ray-Ban Video & De-Grain --
+                rayBanVideoSection
+
                 // -- Voice & Speech --
                 voiceSection
 
@@ -106,6 +109,68 @@ struct SettingsView: View {
                     .shadow(color: isConnected ? .green.opacity(0.5) : .clear, radius: 4)
             }
             .padding(.vertical, 4)
+        }
+    }
+
+    private var rayBanVideoSection: some View {
+        Section {
+            Picker("Orientation", selection: $config.shootOrientation) {
+                ForEach(ShootOrientation.allCases) { orientation in
+                    Text(orientation.displayName).tag(orientation)
+                }
+            }
+
+            Picker("Resolution", selection: $config.videoResolution) {
+                ForEach(VideoResolutionPreset.allCases) { res in
+                    Text(res.displayName).tag(res)
+                }
+            }
+
+            Picker("Stabilization", selection: $config.stabilizationMode) {
+                ForEach(StabilizationMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+
+            Picker("Night De-Grain", selection: $config.deGrainPreset) {
+                ForEach(DeGrainPreset.allCases) { preset in
+                    Text(preset.displayName).tag(preset)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("De-Grain Strength")
+                    Spacer()
+                    Text("\(Int(config.deGrainStrength * 100))%")
+                        .foregroundStyle(.secondary)
+                }
+                Slider(value: $config.deGrainStrength, in: 0...1, step: 0.05)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Sharpness")
+                    Spacer()
+                    Text("\(Int(config.sharpnessBoost * 100))%")
+                        .foregroundStyle(.secondary)
+                }
+                Slider(value: $config.sharpnessBoost, in: 0...1, step: 0.05)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Low-Light Boost")
+                    Spacer()
+                    Text("\(Int(config.lowLightBoost * 100))%")
+                        .foregroundStyle(.secondary)
+                }
+                Slider(value: $config.lowLightBoost, in: 0...1, step: 0.05)
+            }
+        } header: {
+            Text("Ray-Ban Video & Night De-Grain")
+        } footer: {
+            Text("Applies Metal GPU noise reduction, digital stabilization, Portrait/Landscape framing, and 3K/4K upscaling to live preview and recorded videos.")
         }
     }
 
