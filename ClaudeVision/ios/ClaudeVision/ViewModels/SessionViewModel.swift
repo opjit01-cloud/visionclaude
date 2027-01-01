@@ -190,19 +190,30 @@ class SessionViewModel: ObservableObject {
     func connect() async {
         errorMessage = nil
 
-        // Try channel mode first (WebSocket -> Claude Code session)
-        bridge.mode = .channel
-        bridge.connectWebSocket()
-
-        // Also check health endpoint for status
         do {
             let health = try await bridge.checkHealth()
-            if health.status == "ok" {
-                print("[Session] Channel server health OK")
+            if health.status == "ok" && (config.aiProvider == .openai || health.mode != "channel") {
+                bridge.mode = .gateway
+                bridge.isConnected = true
+                state = .idle
+                try? AudioSessionManager.shared.configureForVoiceChat()
+                startActiveFrameSource()
+                print("[Session] Connected via Gateway mode (provider: \(config.aiProvider.rawValue))")
+                return
             }
         } catch {
-            print("[Session] Health check failed (channel may still connect via WS): \(error.localizedDescription)")
+            print("[Session] Health check failed: \(error.localizedDescription)")
         }
+
+        if config.aiProvider == .openai {
+            errorMessage = "Gateway server unreachable for ChatGPT mode"
+            state = .disconnected
+            return
+        }
+
+        // Try channel mode (WebSocket -> Claude Code session)
+        bridge.mode = .channel
+        bridge.connectWebSocket()
     }
 
     func disconnect() {
