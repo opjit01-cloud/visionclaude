@@ -246,7 +246,7 @@ class SessionViewModel: ObservableObject {
                 guard let self else { return }
                 switch result {
                 case .success:
-                    self.recordingStatusMessage = "Saved \(self.config.videoResolution.displayName) video to Photos!"
+                    self.recordingStatusMessage = "Saved \(self.config.videoResolution.displayName) video to Gallery & Photos!"
                 case .failure(let error):
                     self.errorMessage = "Save failed: \(error.localizedDescription)"
                     self.recordingStatusMessage = nil
@@ -262,6 +262,22 @@ class SessionViewModel: ObservableObject {
                 recordingStatusMessage = "REC • \(config.videoResolution.displayName) • \(config.shootOrientation.displayName)"
             } catch {
                 errorMessage = "Recording failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func captureGlassesPhoto() {
+        rayBanManager.videoConfig = config
+        rayBanManager.captureEnhancedPhoto { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success:
+                self.recordingStatusMessage = "Photo saved to Gallery & Photos!"
+            case .failure(let err):
+                self.errorMessage = err.localizedDescription
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                self?.recordingStatusMessage = nil
             }
         }
     }
