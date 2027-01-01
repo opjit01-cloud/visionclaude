@@ -4,6 +4,8 @@ struct ChatRequest: Encodable {
     let text: String
     let images: [String] // base64 JPEG strings
     let conversation_id: String?
+    let provider: String?
+    let model: String?
 }
 
 struct ChatResponse: Decodable {
