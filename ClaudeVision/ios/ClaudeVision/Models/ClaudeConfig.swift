@@ -92,7 +92,7 @@ enum DeGrainPreset: String, Codable, CaseIterable, Identifiable {
 }
 
 struct ClaudeConfig: Codable {
-    var gatewayHost: String = "MR-DULA-SOLUTIONS.local"
+    var gatewayHost: String = "192.168.1.3"
     var gatewayPort: Int = 18790
     var videoFrameInterval: TimeInterval = 1.0
     var videoJPEGQuality: Double = 0.85
@@ -114,7 +114,7 @@ struct ClaudeConfig: Codable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        gatewayHost = try container.decodeIfPresent(String.self, forKey: .gatewayHost) ?? "MR-DULA-SOLUTIONS.local"
+        gatewayHost = try container.decodeIfPresent(String.self, forKey: .gatewayHost) ?? "192.168.1.3"
         gatewayPort = try container.decodeIfPresent(Int.self, forKey: .gatewayPort) ?? 18790
         videoFrameInterval = try container.decodeIfPresent(TimeInterval.self, forKey: .videoFrameInterval) ?? 1.0
         videoJPEGQuality = try container.decodeIfPresent(Double.self, forKey: .videoJPEGQuality) ?? 0.85
