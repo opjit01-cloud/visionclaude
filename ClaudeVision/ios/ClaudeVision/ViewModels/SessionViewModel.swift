@@ -206,6 +206,9 @@ class SessionViewModel: ObservableObject {
             }
         } catch {
             print("[Session] Health check failed: \(error.localizedDescription)")
+            errorMessage = "Server (\(config.gatewayHost):\(config.gatewayPort)): \(error.localizedDescription)"
+            state = .disconnected
+            return
         }
 
         if config.aiProvider == .openai {
