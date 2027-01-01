@@ -29,6 +29,15 @@ jobs:
             sed -i '' "s/com.claudevision.app/${BUNDLE_ID}/g" project.yml ClaudeVision.xcodeproj/project.pbxproj
           fi
 
+      - name: Generate Jeet AppIcon sizes from 1024.png
+        working-directory: ClaudeVision/ios/ClaudeVision/Assets.xcassets/AppIcon.appiconset
+        run: |
+          cp 1024.png "1024 1.png"
+          cp 1024.png "1024 2.png"
+          for sz in 29 40 57 58 60 80 87 114 120 180; do
+            sips -z $sz $sz 1024.png --out "${sz}.png" >/dev/null
+          done
+
       - name: Regenerate Xcode project and pin Meta DAT SDK to 0.5.0
         working-directory: ClaudeVision/ios
         run: |
