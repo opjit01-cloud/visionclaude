@@ -92,8 +92,8 @@ enum DeGrainPreset: String, Codable, CaseIterable, Identifiable {
 }
 
 struct ClaudeConfig: Codable {
-    var gatewayHost: String = "192.168.1.3"
-    var gatewayPort: Int = 18790
+    var gatewayHost: String = "46.247.108.191"
+    var gatewayPort: Int = 30023
     var videoFrameInterval: TimeInterval = 1.0
     var videoJPEGQuality: Double = 0.85
     var speechPauseThreshold: TimeInterval = 1.5
@@ -114,8 +114,15 @@ struct ClaudeConfig: Codable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        gatewayHost = try container.decodeIfPresent(String.self, forKey: .gatewayHost) ?? "192.168.1.3"
-        gatewayPort = try container.decodeIfPresent(Int.self, forKey: .gatewayPort) ?? 18790
+        let decodedHost = try container.decodeIfPresent(String.self, forKey: .gatewayHost) ?? "46.247.108.191"
+        let decodedPort = try container.decodeIfPresent(Int.self, forKey: .gatewayPort) ?? 30023
+        if decodedHost.isEmpty || decodedHost == "MR-DULA-SOLUTIONS.local" || decodedHost == "192.168.1.3" {
+            gatewayHost = "46.247.108.191"
+            gatewayPort = 30023
+        } else {
+            gatewayHost = decodedHost
+            gatewayPort = decodedPort
+        }
         videoFrameInterval = try container.decodeIfPresent(TimeInterval.self, forKey: .videoFrameInterval) ?? 1.0
         videoJPEGQuality = try container.decodeIfPresent(Double.self, forKey: .videoJPEGQuality) ?? 0.85
         speechPauseThreshold = try container.decodeIfPresent(TimeInterval.self, forKey: .speechPauseThreshold) ?? 1.5
