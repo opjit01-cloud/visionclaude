@@ -73,6 +73,8 @@
 	<string>VisionClaude uses Bluetooth to receive audio from Meta Ray-Ban Smart Glasses.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
