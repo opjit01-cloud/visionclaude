@@ -171,6 +171,9 @@ final class VideoEnhancer {
     }
 
     private func applyOrientationCrop(_ image: CIImage, orientation: ShootOrientation) -> CIImage {
+        if orientation == .fullWide {
+            return image
+        }
         let ext = image.extent
         guard ext.width > 0, ext.height > 0 else { return image }
 
