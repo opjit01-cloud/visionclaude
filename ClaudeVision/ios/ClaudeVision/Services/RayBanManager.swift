@@ -4,6 +4,25 @@ import UIKit
 import MWDATCore
 import MWDATCamera
 
+private final class PreviewGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var busy = false
+
+    func tryAcquire() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if busy { return false }
+        busy = true
+        return true
+    }
+
+    func release() {
+        lock.lock()
+        busy = false
+        lock.unlock()
+    }
+}
+
 @MainActor
 class RayBanManager: NSObject, ObservableObject, FrameSource {
 
@@ -27,10 +46,10 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     var videoConfig: ClaudeConfig = ClaudeConfig()
 
     // Video Enhancement & Recording
-    private let enhancer = VideoEnhancer()
-    private let recorder = VideoRecorder()
-    private let previewQueue = DispatchQueue(label: "com.jeet.previewgpu", qos: .userInitiated)
-    private var isProcessingPreview = false
+    private nonisolated let enhancer = VideoEnhancer()
+    private nonisolated let recorder = VideoRecorder()
+    private nonisolated let previewQueue = DispatchQueue(label: "com.jeet.previewgpu", qos: .userInitiated)
+    private nonisolated let previewGate = PreviewGate()
     private var pendingPhotoCompletion: ((Result<URL, Error>) -> Void)?
 
     // DAT SDK (v1.2.0)
@@ -291,36 +310,44 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         frameToken = session.videoFramePublisher.listen { [weak self] (videoFrame: VideoFrame) in
             guard let self else { return }
             guard let rawImage = videoFrame.makeUIImage() else { return }
+            guard self.previewGate.tryAcquire() else { return }
 
-            self.previewQueue.async { [weak self] in
-                guard let self else { return }
-                if self.isProcessingPreview {
+            let enhancer = self.enhancer
+            let recorder = self.recorder
+            let gate = self.previewGate
+            let queue = self.previewQueue
+
+            Task { @MainActor [weak self] in
+                guard let self else {
+                    gate.release()
                     return
                 }
-                self.isProcessingPreview = true
-                defer { self.isProcessingPreview = false }
+                self.lastRawImage = rawImage
+                let cfg = self.videoConfig
+                let isRec = self.isRecording
+                let interval = self.frameInterval
+                let quality = self.jpegQuality
 
-                let configSnapshot = DispatchQueue.main.sync { () -> (ClaudeConfig, Bool, TimeInterval, CGFloat) in
-                    self.lastRawImage = rawImage
-                    return (self.videoConfig, self.isRecording, self.frameInterval, self.jpegQuality)
-                }
+                queue.async { [weak self] in
+                    defer { gate.release() }
 
-                if configSnapshot.1 {
-                    self.recorder.append(image: rawImage, enhancer: self.enhancer, config: configSnapshot.0)
-                }
+                    if isRec {
+                        recorder.append(image: rawImage, enhancer: enhancer, config: cfg)
+                    }
 
-                let uiImage = self.enhancer.enhanceForPreview(rawImage, config: configSnapshot.0)
+                    let uiImage = enhancer.enhanceForPreview(rawImage, config: cfg)
 
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    self.latestImage = uiImage
-                    self.frameCount += 1
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.latestImage = uiImage
+                        self.frameCount += 1
 
-                    let now = Date()
-                    if now.timeIntervalSince(self.lastCaptureTime) >= configSnapshot.2 {
-                        self.lastCaptureTime = now
-                        if let jpegData = uiImage.jpegData(compressionQuality: configSnapshot.3) {
-                            self.latestFrame = jpegData
+                        let now = Date()
+                        if now.timeIntervalSince(self.lastCaptureTime) >= interval {
+                            self.lastCaptureTime = now
+                            if let jpegData = uiImage.jpegData(compressionQuality: quality) {
+                                self.latestFrame = jpegData
+                            }
                         }
                     }
                 }
