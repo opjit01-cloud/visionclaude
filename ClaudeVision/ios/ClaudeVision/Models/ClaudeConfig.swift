@@ -15,6 +15,7 @@ enum AIProvider: String, Codable, CaseIterable, Identifiable {
 }
 
 enum ShootOrientation: String, Codable, CaseIterable, Identifiable {
+    case fullWide = "full_wide"
     case portrait = "portrait"
     case landscape = "landscape"
 
@@ -22,6 +23,7 @@ enum ShootOrientation: String, Codable, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
+        case .fullWide: return "Full Wide (No Crop)"
         case .portrait: return "Portrait (9:16)"
         case .landscape: return "Landscape (16:9)"
         }
@@ -45,11 +47,11 @@ enum VideoResolutionPreset: String, Codable, CaseIterable, Identifiable {
 
     func dimensions(for orientation: ShootOrientation) -> (width: Int, height: Int) {
         switch (self, orientation) {
-        case (.native, .portrait): return (720, 1280)
+        case (.native, .fullWide), (.native, .portrait): return (720, 1280)
         case (.native, .landscape): return (1280, 720)
-        case (.uhd3k, .portrait): return (1620, 2880)
+        case (.uhd3k, .fullWide), (.uhd3k, .portrait): return (1620, 2880)
         case (.uhd3k, .landscape): return (2880, 1620)
-        case (.uhd4k, .portrait): return (2160, 3840)
+        case (.uhd4k, .fullWide), (.uhd4k, .portrait): return (2160, 3840)
         case (.uhd4k, .landscape): return (3840, 2160)
         }
     }
