@@ -12,6 +12,8 @@ extension Color {
 struct ContentView: View {
     @StateObject private var viewModel = SessionViewModel()
     @State private var showSettings = false
+    @State private var showGallery = false
+    @State private var showIntro = true
     @State private var textInput = ""
     @State private var hasRequestedPermissions = false
     @State private var isTextFieldFocused = false
@@ -123,6 +125,19 @@ struct ContentView: View {
                     .padding(.top, 8)
                     .padding(.bottom, 8)
             }
+
+            if showIntro {
+                JeetIntroView {
+                    withAnimation(.easeOut(duration: 0.45)) {
+                        showIntro = false
+                    }
+                }
+                .transition(.opacity)
+                .zIndex(10)
+            }
+        }
+        .sheet(isPresented: $showGallery) {
+            GalleryView()
         }
         .sheet(isPresented: $showSettings) {
             SettingsView(
@@ -245,6 +260,27 @@ struct ContentView: View {
                     .background(
                         Capsule()
                             .fill(viewModel.config.aiProvider == .anthropic ? Color.orange.opacity(0.75) : Color.teal.opacity(0.8))
+                    )
+                }
+                .buttonStyle(.plain)
+
+                // Gallery & Editor Button
+                Button {
+                    triggerHaptic(.light)
+                    showGallery = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "photo.on.rectangle.angled")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("Gallery & Edit")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(
+                        Capsule()
+                            .fill(Color.blue.opacity(0.75))
                     )
                 }
                 .buttonStyle(.plain)
@@ -646,8 +682,23 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity)
 
-            // Record Video button (for Ray-Ban Meta 3K/4K De-Grain recording)
+            // Photo + Record Video buttons (for Ray-Ban Meta 3K/4K De-Grain capture)
             if viewModel.activeFrameSource == .rayBan {
+                Button {
+                    triggerHaptic(.medium)
+                    viewModel.captureGlassesPhoto()
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: "camera.circle")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.85))
+                        Text("Photo")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.65))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+
                 Button {
                     triggerHaptic(.medium)
                     viewModel.toggleVideoRecording()
