@@ -1,0 +1,49 @@
+workflows:
+  jeet-unsigned-ipa:
+    name: Build Jeet Unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+    scripts:
+      - name: Generate Jeet AppIcon sizes
+        script: |
+          cd ClaudeVision/ios/ClaudeVision/Assets.xcassets/AppIcon.appiconset
+          cp 1024.png "1024 1.png"
+          cp 1024.png "1024 2.png"
+          for sz in 29 40 57 58 60 80 87 114 120 180; do
+            sips -z $sz $sz 1024.png --out "${sz}.png" >/dev/null
+          done
+
+      - name: Regenerate Xcode project and pin Meta DAT SDK 1.2.0
+        script: |
+          cd ClaudeVision/ios
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen generate
+          sed -i '' 's/kind = upToNextMajorVersion;/kind = exactVersion;/g; s/minimumVersion = 1.2.0;/version = 1.2.0;/g; s/minimumVersion = 0.5.0;/version = 1.2.0;/g' ClaudeVision.xcodeproj/project.pbxproj
+          xcodebuild -resolvePackageDependencies \
+            -project ClaudeVision.xcodeproj \
+            -scheme ClaudeVision
+
+      - name: Build unsigned archive and package IPA
+        script: |
+          cd ClaudeVision/ios
+          xcodebuild archive \
+            -project ClaudeVision.xcodeproj \
+            -scheme ClaudeVision \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath build/ClaudeVision.xcarchive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+          mkdir -p build/ipa/Payload
+          cp -R build/ClaudeVision.xcarchive/Products/Applications/ClaudeVision.app build/ipa/Payload/
+          cd build/ipa
+          zip -r ../../ClaudeVision-unsigned.ipa Payload
+
+    artifacts:
+      - ClaudeVision/ios/ClaudeVision-unsigned.ipa
