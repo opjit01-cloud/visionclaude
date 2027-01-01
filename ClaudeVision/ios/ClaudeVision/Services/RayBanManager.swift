@@ -133,35 +133,68 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         let selector = AutoDeviceSelector(wearables: wearables)
         self.deviceSelector = selector
 
-        let deviceSession = try wearables.createSession(deviceSelector: selector)
-        self.deviceSession = deviceSession
-        try deviceSession.start()
-
-        let config = StreamConfiguration(
-            videoCodec: .raw,
-            resolution: .high,
-            frameRate: 30
-        )
-        guard let camera = try deviceSession.addCamera(config: config) else {
-            connectionStatus = .error("Could not attach camera on glasses")
-            return
-        }
-        self.camera = camera
-        let session = camera.stream
-        self.stream = session
-
-        // Monitor device availability
+        // Monitor device availability and auto-attach session when glasses are ready
         deviceMonitorTask = Task { @MainActor in
             for await device in selector.activeDeviceStream() {
                 self.hasActiveDevice = device != nil
                 if device != nil {
                     self.glassesName = "Ray-Ban Meta"
                     print("[RayBan] Device active")
+                    if self.stream == nil {
+                        self.startSessionAndStream(wearables: wearables, selector: selector)
+                    }
                 } else {
-                    self.glassesName = "No Device"
-                    print("[RayBan] No active device")
+                    self.glassesName = "Put on glasses / open hinges"
+                    print("[RayBan] No active device yet")
                 }
             }
+        }
+
+        // Also attempt immediate session start if device is already ready
+        startSessionAndStream(wearables: wearables, selector: selector)
+    }
+
+    private func startSessionAndStream(wearables: any WearablesInterface, selector: AutoDeviceSelector) {
+        guard self.stream == nil else { return }
+
+        let session: MWDATCamera.Stream
+        do {
+            let deviceSession = try wearables.createSession(deviceSelector: selector)
+            self.deviceSession = deviceSession
+            try deviceSession.start()
+
+            let config = StreamConfiguration(
+                videoCodec: .raw,
+                resolution: .high,
+                frameRate: 30
+            )
+            guard let camera = try deviceSession.addCamera(config: config) else {
+                connectionStatus = .error("Could not attach camera on glasses")
+                return
+            }
+            self.camera = camera
+            session = camera.stream
+            self.stream = session
+        } catch let err as DeviceSessionError {
+            self.deviceSession = nil
+            self.camera = nil
+            self.stream = nil
+            switch err {
+            case .noEligibleDevice:
+                connectionStatus = .connecting
+                glassesName = "Waiting for glasses (open hinges / wear them)"
+            case .deviceNotWorn:
+                connectionStatus = .error("Put on your Ray-Ban Meta glasses to stream")
+            default:
+                connectionStatus = .error(err.description)
+            }
+            return
+        } catch {
+            self.deviceSession = nil
+            self.camera = nil
+            self.stream = nil
+            connectionStatus = .error(error.localizedDescription)
+            return
         }
 
         // State changes
