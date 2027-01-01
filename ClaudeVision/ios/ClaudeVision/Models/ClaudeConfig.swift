@@ -1,5 +1,19 @@
 import Foundation
 
+enum AIProvider: String, Codable, CaseIterable, Identifiable {
+    case anthropic = "anthropic"
+    case openai = "openai"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .anthropic: return "Claude (Anthropic)"
+        case .openai: return "ChatGPT (OpenAI)"
+        }
+    }
+}
+
 struct ClaudeConfig: Codable {
     var gatewayHost: String = "MR-DULA-SOLUTIONS.local"
     var gatewayPort: Int = 18790
@@ -9,6 +23,24 @@ struct ClaudeConfig: Codable {
     var elevenLabsAPIKey: String = ""
     var elevenLabsVoiceId: String = "21m00Tcm4TlvDq8ikWAM" // Rachel (default)
     var channelToken: String = ""
+    var aiProvider: AIProvider = .anthropic
+    var aiModel: String = ""
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        gatewayHost = try container.decodeIfPresent(String.self, forKey: .gatewayHost) ?? "MR-DULA-SOLUTIONS.local"
+        gatewayPort = try container.decodeIfPresent(Int.self, forKey: .gatewayPort) ?? 18790
+        videoFrameInterval = try container.decodeIfPresent(TimeInterval.self, forKey: .videoFrameInterval) ?? 1.0
+        videoJPEGQuality = try container.decodeIfPresent(Double.self, forKey: .videoJPEGQuality) ?? 0.85
+        speechPauseThreshold = try container.decodeIfPresent(TimeInterval.self, forKey: .speechPauseThreshold) ?? 1.5
+        elevenLabsAPIKey = try container.decodeIfPresent(String.self, forKey: .elevenLabsAPIKey) ?? ""
+        elevenLabsVoiceId = try container.decodeIfPresent(String.self, forKey: .elevenLabsVoiceId) ?? "21m00Tcm4TlvDq8ikWAM"
+        channelToken = try container.decodeIfPresent(String.self, forKey: .channelToken) ?? ""
+        aiProvider = try container.decodeIfPresent(AIProvider.self, forKey: .aiProvider) ?? .anthropic
+        aiModel = try container.decodeIfPresent(String.self, forKey: .aiModel) ?? ""
+    }
 
     var baseURL: URL {
         URL(string: "http://\(gatewayHost):\(gatewayPort)")!
