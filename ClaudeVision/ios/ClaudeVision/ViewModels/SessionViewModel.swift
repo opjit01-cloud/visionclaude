@@ -18,11 +18,14 @@ class SessionViewModel: ObservableObject {
     @Published var isConnected: Bool = false
     @Published var errorMessage: String?
     @Published var isProcessing: Bool = false
+    @Published var isRecordingVideo: Bool = false
+    @Published var recordingStatusMessage: String?
     @Published var connectionMode: ClaudeBridge.ConnectionMode = .channel
 
     @Published var config: ClaudeConfig {
         didSet {
             bridge.updateConfig(config)
+            rayBanManager.videoConfig = config
             speechManager.configureElevenLabs(
                 apiKey: config.elevenLabsAPIKey,
                 voiceId: config.elevenLabsVoiceId
@@ -227,7 +230,37 @@ class SessionViewModel: ObservableObject {
     }
 
     func connectGlasses() async {
+        rayBanManager.videoConfig = config
         await rayBanManager.register()
+    }
+
+    func toggleVideoRecording() {
+        rayBanManager.videoConfig = config
+        if isRecordingVideo {
+            isRecordingVideo = false
+            recordingStatusMessage = "Saving enhanced video..."
+            rayBanManager.stopRecording { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success:
+                    self.recordingStatusMessage = "Saved \(self.config.videoResolution.displayName) video to Photos!"
+                case .failure(let error):
+                    self.errorMessage = "Save failed: \(error.localizedDescription)"
+                    self.recordingStatusMessage = nil
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                    self?.recordingStatusMessage = nil
+                }
+            }
+        } else {
+            do {
+                try rayBanManager.startRecording()
+                isRecordingVideo = true
+                recordingStatusMessage = "REC • \(config.videoResolution.displayName) • \(config.shootOrientation.displayName)"
+            } catch {
+                errorMessage = "Recording failed: \(error.localizedDescription)"
+            }
+        }
     }
 
     // MARK: - Frame Source
