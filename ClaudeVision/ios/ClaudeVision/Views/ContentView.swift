@@ -176,7 +176,10 @@ struct ContentView: View {
             CameraPreviewView(session: viewModel.cameraManager.captureSession)
         } else {
             ZStack {
-                RayBanVideoView(rayBanManager: viewModel.rayBanManager)
+                RayBanVideoView(
+                    rayBanManager: viewModel.rayBanManager,
+                    useAspectFit: viewModel.config.shootOrientation != .portrait
+                )
 
                 if viewModel.rayBanFrame == nil {
                     Color.black
@@ -590,16 +593,20 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity)
                 }
 
-                // Orientation quick toggle (Portrait / Landscape)
+                // Orientation quick toggle (Full Wide / Portrait / Landscape)
                 Button {
                     triggerHaptic(.light)
-                    viewModel.config.shootOrientation = viewModel.config.shootOrientation == .portrait ? .landscape : .portrait
+                    switch viewModel.config.shootOrientation {
+                    case .fullWide: viewModel.config.shootOrientation = .portrait
+                    case .portrait: viewModel.config.shootOrientation = .landscape
+                    case .landscape: viewModel.config.shootOrientation = .fullWide
+                    }
                 } label: {
                     VStack(spacing: 4) {
-                        Image(systemName: viewModel.config.shootOrientation == .portrait ? "rectangle.portrait" : "rectangle")
+                        Image(systemName: viewModel.config.shootOrientation == .fullWide ? "viewfinder" : (viewModel.config.shootOrientation == .portrait ? "rectangle.portrait" : "rectangle"))
                             .font(.system(size: 18, weight: .medium))
                             .foregroundStyle(.white.opacity(0.85))
-                        Text(viewModel.config.shootOrientation == .portrait ? "9:16" : "16:9")
+                        Text(viewModel.config.shootOrientation == .fullWide ? "Full" : (viewModel.config.shootOrientation == .portrait ? "9:16" : "16:9"))
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(.white.opacity(0.65))
                     }
@@ -737,15 +744,17 @@ struct CameraPreviewView: UIViewRepresentable {
 
 struct RayBanVideoView: UIViewRepresentable {
     let rayBanManager: RayBanManager
+    let useAspectFit: Bool
 
     func makeUIView(context: Context) -> RayBanVideoUIView {
         let view = RayBanVideoUIView()
         view.manager = rayBanManager
+        view.setAspectFit(useAspectFit)
         return view
     }
 
     func updateUIView(_ uiView: RayBanVideoUIView, context: Context) {
-        // Manager reference stays the same — frames push via observation
+        uiView.setAspectFit(useAspectFit)
     }
 
     class RayBanVideoUIView: UIView {
@@ -753,6 +762,13 @@ struct RayBanVideoView: UIViewRepresentable {
         private var displayLink: CADisplayLink?
         weak var manager: RayBanManager? {
             didSet { startDisplayLink() }
+        }
+
+        func setAspectFit(_ fit: Bool) {
+            let desired: UIView.ContentMode = fit ? .scaleAspectFit : .scaleAspectFill
+            if imageView.contentMode != desired {
+                imageView.contentMode = desired
+            }
         }
 
         override init(frame: CGRect) {
