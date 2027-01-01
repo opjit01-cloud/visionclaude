@@ -98,6 +98,22 @@ struct ContentView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
+                // -- Recording Status Banner --
+                if let recStatus = viewModel.recordingStatusMessage {
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(viewModel.isRecordingVideo ? Color.red : Color.green)
+                            .frame(width: 8, height: 8)
+                        Text(recStatus)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .background(.black.opacity(0.75), in: Capsule())
+                    .padding(.top, 6)
+                }
+
                 // -- Error Banner --
                 if let error = viewModel.errorMessage {
                     errorBanner(error)
@@ -556,6 +572,40 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity)
+
+            // Record Video button (for Ray-Ban Meta 3K/4K De-Grain recording)
+            if viewModel.activeFrameSource == .rayBan {
+                Button {
+                    triggerHaptic(.medium)
+                    viewModel.toggleVideoRecording()
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: viewModel.isRecordingVideo ? "stop.circle.fill" : "record.circle")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(viewModel.isRecordingVideo ? .red : .white.opacity(0.85))
+                        Text(viewModel.isRecordingVideo ? "Stop" : "Rec")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(viewModel.isRecordingVideo ? .red : .white.opacity(0.65))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+
+                // Orientation quick toggle (Portrait / Landscape)
+                Button {
+                    triggerHaptic(.light)
+                    viewModel.config.shootOrientation = viewModel.config.shootOrientation == .portrait ? .landscape : .portrait
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: viewModel.config.shootOrientation == .portrait ? "rectangle.portrait" : "rectangle")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.85))
+                        Text(viewModel.config.shootOrientation == .portrait ? "9:16" : "16:9")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.65))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
 
             // Source toggle
             Button {
