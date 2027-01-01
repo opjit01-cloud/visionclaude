@@ -29,6 +29,7 @@ workflows:
 
       - name: Build unsigned archive and package IPA
         script: |
+          set -e
           cd ClaudeVision/ios
           xcodebuild archive \
             -project ClaudeVision.xcodeproj \
@@ -44,6 +45,9 @@ workflows:
           cp -R build/ClaudeVision.xcarchive/Products/Applications/ClaudeVision.app build/ipa/Payload/
           cd build/ipa
           zip -r ../../ClaudeVision-unsigned.ipa Payload
+          cd ../..
+          zip -j ClaudeVision-unsigned-ipa.zip ClaudeVision-unsigned.ipa
 
     artifacts:
+      - ClaudeVision/ios/ClaudeVision-unsigned-ipa.zip
       - ClaudeVision/ios/ClaudeVision-unsigned.ipa
