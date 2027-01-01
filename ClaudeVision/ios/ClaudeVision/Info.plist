@@ -22,6 +22,8 @@
 	<string>6.0</string>
 	<key>NSCameraUsageDescription</key>
 	<string>VisionClaude needs camera access to capture frames for Claude's visual analysis.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>VisionClaude saves enhanced Ray-Ban Meta videos to your Photo Library.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>VisionClaude needs microphone access for voice conversations with Claude.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
