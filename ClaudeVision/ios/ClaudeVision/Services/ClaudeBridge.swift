@@ -210,7 +210,14 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
 
     func chatREST(text: String, images: [Data] = []) async throws -> ChatResponse {
         let base64Images = images.map { $0.base64EncodedString() }
-        let request = ChatRequest(text: text, images: base64Images, conversation_id: conversationId)
+        let selectedModel = config.aiModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let request = ChatRequest(
+            text: text,
+            images: base64Images,
+            conversation_id: conversationId,
+            provider: config.aiProvider.rawValue,
+            model: selectedModel.isEmpty ? nil : selectedModel
+        )
 
         var urlRequest = URLRequest(url: config.chatURL)
         urlRequest.httpMethod = "POST"
