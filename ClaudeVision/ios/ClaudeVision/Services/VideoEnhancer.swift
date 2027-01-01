@@ -401,10 +401,18 @@ final class VideoRecorder {
                     return
                 }
 
+                let destURL = MediaStorageManager.shared.mediaDirectory.appendingPathComponent(url.lastPathComponent)
+                try? FileManager.default.copyItem(at: url, to: destURL)
+
                 PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
                     guard status == .authorized || status == .limited else {
+                        try? FileManager.default.removeItem(at: url)
                         DispatchQueue.main.async {
-                            completion(.failure(NSError(domain: "VideoRecorder", code: -3, userInfo: [NSLocalizedDescriptionKey: "Photo Library permission denied"])))
+                            if FileManager.default.fileExists(atPath: destURL.path) {
+                                completion(.success(()))
+                            } else {
+                                completion(.failure(NSError(domain: "VideoRecorder", code: -3, userInfo: [NSLocalizedDescriptionKey: "Photo Library permission denied"])))
+                            }
                         }
                         return
                     }
@@ -414,13 +422,208 @@ final class VideoRecorder {
                     }) { success, error in
                         try? FileManager.default.removeItem(at: url)
                         DispatchQueue.main.async {
-                            if success {
+                            if success || FileManager.default.fileExists(atPath: destURL.path) {
                                 completion(.success(()))
                             } else {
                                 completion(.failure(error ?? NSError(domain: "VideoRecorder", code: -4, userInfo: [NSLocalizedDescriptionKey: "Failed to save video"])))
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - In-App Glasses Media Storage & Editor
+
+struct MediaItem: Identifiable, Equatable {
+    enum Kind {
+        case photo
+        case video
+    }
+
+    let id: String
+    let url: URL
+    let kind: Kind
+    let createdAt: Date
+
+    var fileName: String { url.lastPathComponent }
+}
+
+final class MediaStorageManager {
+    static let shared = MediaStorageManager()
+
+    let mediaDirectory: URL
+
+    private init() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        mediaDirectory = docs.appendingPathComponent("JeetMedia", isDirectory: true)
+        try? FileManager.default.createDirectory(at: mediaDirectory, withIntermediateDirectories: true)
+    }
+
+    func listItems() -> [MediaItem] {
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: mediaDirectory,
+            includingPropertiesForKeys: [.creationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return []
+        }
+
+        return urls.compactMap { url -> MediaItem? in
+            let ext = url.pathExtension.lowercased()
+            let kind: MediaItem.Kind
+            if ext == "jpg" || ext == "jpeg" || ext == "png" {
+                kind = .photo
+            } else if ext == "mp4" || ext == "mov" {
+                kind = .video
+            } else {
+                return nil
+            }
+            let values = try? url.resourceValues(forKeys: [.creationDateKey])
+            let date = values?.creationDate ?? Date.distantPast
+            return MediaItem(id: url.lastPathComponent, url: url, kind: kind, createdAt: date)
+        }
+        .sorted { $0.createdAt > $1.createdAt }
+    }
+
+    func deleteItem(_ item: MediaItem) {
+        try? FileManager.default.removeItem(at: item.url)
+    }
+
+    func savePhoto(_ image: UIImage, completion: @escaping (Result<URL, Error>) -> Void) {
+        let fileName = "Jeet_Photo_\(Int(Date().timeIntervalSince1970)).jpg"
+        let destURL = mediaDirectory.appendingPathComponent(fileName)
+        guard let data = image.jpegData(compressionQuality: 0.95) else {
+            completion(.failure(NSError(domain: "MediaStorage", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to encode photo"])))
+            return
+        }
+
+        do {
+            try data.write(to: destURL)
+        } catch {
+            completion(.failure(error))
+            return
+        }
+
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            if status == .authorized || status == .limited {
+                PHPhotoLibrary.shared().performChanges({
+                    PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: destURL)
+                }) { _, _ in
+                    DispatchQueue.main.async { completion(.success(destURL)) }
+                }
+            } else {
+                DispatchQueue.main.async { completion(.success(destURL)) }
+            }
+        }
+    }
+
+    func generateVideoThumbnail(url: URL) -> UIImage? {
+        let asset = AVAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        if let cg = try? generator.copyCGImage(at: .zero, actualTime: nil) {
+            return UIImage(cgImage: cg)
+        }
+        return nil
+    }
+}
+
+struct MediaEditSettings {
+    var orientation: ShootOrientation = .fullWide
+    var deGrainStrength: Double = 0.5
+    var sharpness: Double = 0.45
+    var exposure: Double = 0.0
+    var contrast: Double = 1.0
+    var saturation: Double = 1.0
+}
+
+extension VideoEnhancer {
+    func applyEdits(to ciInput: CIImage, edits: MediaEditSettings) -> CIImage {
+        var image = normalizeOrigin(ciInput)
+        image = applyOrientationCrop(image, orientation: edits.orientation)
+
+        if edits.deGrainStrength > 0.01 {
+            if let nr = CIFilter(name: "CINoiseReduction") {
+                nr.setValue(image, forKey: kCIInputImageKey)
+                nr.setValue(0.01 + edits.deGrainStrength * 0.06, forKey: "inputNoiseLevel")
+                nr.setValue(0.35 + edits.sharpness * 0.5, forKey: kCIInputSharpnessKey)
+                if let out = nr.outputImage { image = out }
+            }
+        }
+
+        if abs(edits.exposure) > 0.01, let exp = CIFilter(name: "CIExposureAdjust") {
+            exp.setValue(image, forKey: kCIInputImageKey)
+            exp.setValue(edits.exposure, forKey: kCIInputEVKey)
+            if let out = exp.outputImage { image = out }
+        }
+
+        if let color = CIFilter(name: "CIColorControls") {
+            color.setValue(image, forKey: kCIInputImageKey)
+            color.setValue(edits.contrast, forKey: kCIInputContrastKey)
+            color.setValue(edits.saturation, forKey: kCIInputSaturationKey)
+            if let out = color.outputImage { image = out }
+        }
+
+        if edits.sharpness > 0.01, let sharp = CIFilter(name: "CISharpenLuminance") {
+            sharp.setValue(image, forKey: kCIInputImageKey)
+            sharp.setValue(0.15 + edits.sharpness * 0.8, forKey: kCIInputSharpnessKey)
+            if let out = sharp.outputImage { image = out }
+        }
+
+        return normalizeOrigin(image)
+    }
+
+    func renderEditedPhoto(_ image: UIImage, edits: MediaEditSettings) -> UIImage? {
+        guard let ci = CIImage(image: image) else { return nil }
+        let edited = applyEdits(to: ci, edits: edits)
+        guard let cg = context.createCGImage(edited, from: edited.extent) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
+    func exportEditedVideo(sourceURL: URL, edits: MediaEditSettings, completion: @escaping (Result<URL, Error>) -> Void) {
+        let asset = AVAsset(url: sourceURL)
+        let outName = "Jeet_Edited_\(Int(Date().timeIntervalSince1970)).mp4"
+        let outURL = MediaStorageManager.shared.mediaDirectory.appendingPathComponent(outName)
+        if FileManager.default.fileExists(atPath: outURL.path) {
+            try? FileManager.default.removeItem(at: outURL)
+        }
+
+        let composition = AVVideoComposition(asset: asset) { [weak self] request in
+            guard let self else {
+                request.finish(with: request.sourceImage, context: nil)
+                return
+            }
+            let output = self.applyEdits(to: request.sourceImage, edits: edits)
+            request.finish(with: output, context: self.context)
+        }
+
+        guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else {
+            completion(.failure(NSError(domain: "VideoEditor", code: -1, userInfo: [NSLocalizedDescriptionKey: "Cannot create video exporter"])))
+            return
+        }
+        exporter.outputURL = outURL
+        exporter.outputFileType = .mp4
+        exporter.videoComposition = composition
+
+        exporter.exportAsynchronously {
+            DispatchQueue.main.async {
+                if exporter.status == .completed {
+                    PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+                        if status == .authorized || status == .limited {
+                            PHPhotoLibrary.shared().performChanges({
+                                PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: outURL)
+                            }) { _, _ in
+                                DispatchQueue.main.async { completion(.success(outURL)) }
+                            }
+                        } else {
+                            DispatchQueue.main.async { completion(.success(outURL)) }
+                        }
+                    }
+                } else {
+                    completion(.failure(exporter.error ?? NSError(domain: "VideoEditor", code: -2, userInfo: [NSLocalizedDescriptionKey: "Video export failed"])))
                 }
             }
         }
