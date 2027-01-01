@@ -23,6 +23,12 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     @Published var hasActiveDevice: Bool = false
     @Published var registrationState: String = "unregistered"
     @Published var isRegistered: Bool = false
+    @Published var isRecording: Bool = false
+    var videoConfig: ClaudeConfig = ClaudeConfig()
+
+    // Video Enhancement & Recording
+    private let enhancer = VideoEnhancer()
+    private let recorder = VideoRecorder()
 
     // DAT SDK
     private var streamSession: StreamSession?
@@ -179,7 +185,15 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
             Task { @MainActor [weak self] in
                 guard let self else { return }
 
-                guard let uiImage = videoFrame.makeUIImage() else { return }
+                guard let rawImage = videoFrame.makeUIImage() else { return }
+
+                // Feed raw frame to 3K/4K recorder if recording
+                if self.isRecording {
+                    self.recorder.append(image: rawImage, enhancer: self.enhancer, config: self.videoConfig)
+                }
+
+                // Enhance for real-time Live Preview + Claude Vision
+                let uiImage = self.enhancer.enhanceForPreview(rawImage, config: self.videoConfig)
 
                 // Always update preview
                 self.latestImage = uiImage
@@ -257,6 +271,19 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         latestImage = nil
         glassesName = "Not Connected"
         hasActiveDevice = false
+    }
+
+    func startRecording() throws {
+        guard !isRecording else { return }
+        enhancer.resetStabilizer()
+        try recorder.start(config: videoConfig)
+        isRecording = true
+    }
+
+    func stopRecording(completion: @escaping (Result<Void, Error>) -> Void) {
+        guard isRecording else { return }
+        isRecording = false
+        recorder.stopAndSave(completion: completion)
     }
 
     func consumeFrame() -> Data? {
