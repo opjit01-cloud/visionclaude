@@ -1,0 +1,269 @@
+import SwiftUI
+import AVKit
+
+struct GalleryView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var items: [MediaItem] = []
+    @State private var selectedItem: MediaItem?
+    @State private var thumbnails: [String: UIImage] = [:]
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10)
+    ]
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if items.isEmpty {
+                    VStack(spacing: 16) {
+                        Image(systemName: "photo.on.rectangle.angled")
+                            .font(.system(size: 48, weight: .thin))
+                            .foregroundStyle(Color.anthropicOrange)
+                        Text("No Glasses Media Yet")
+                            .font(.headline)
+                        Text("Use Photo or Rec on the main screen to capture enhanced Ray-Ban Meta photos and videos, then view and edit them here.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 32)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: columns, spacing: 10) {
+                            ForEach(items) { item in
+                                Button {
+                                    selectedItem = item
+                                } label: {
+                                    ZStack(alignment: .bottomTrailing) {
+                                        if let thumb = thumbnails[item.id] {
+                                            Image(uiImage: thumb)
+                                                .resizable()
+                                                .scaledToFill()
+                                                .frame(height: 120)
+                                                .clipped()
+                                        } else {
+                                            Rectangle()
+                                                .fill(Color.white.opacity(0.08))
+                                                .frame(height: 120)
+                                                .overlay {
+                                                    ProgressView()
+                                                }
+                                        }
+
+                                        HStack(spacing: 4) {
+                                            Image(systemName: item.kind == .video ? "video.fill" : "camera.fill")
+                                                .font(.system(size: 10, weight: .semibold))
+                                            Text(item.kind == .video ? "VIDEO" : "PHOTO")
+                                                .font(.system(size: 9, weight: .bold))
+                                        }
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 3)
+                                        .background(.black.opacity(0.65), in: Capsule())
+                                        .padding(6)
+                                    }
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        MediaStorageManager.shared.deleteItem(item)
+                                        reload()
+                                    } label: {
+                                        Label("Delete", systemImage: "trash")
+                                    }
+                                }
+                            }
+                        }
+                        .padding(12)
+                    }
+                }
+            }
+            .navigationTitle("Glasses Gallery")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .onAppear { reload() }
+            .sheet(item: $selectedItem, onDismiss: { reload() }) { item in
+                MediaEditorView(item: item)
+            }
+        }
+    }
+
+    private func reload() {
+        let loaded = MediaStorageManager.shared.listItems()
+        items = loaded
+        for item in loaded where thumbnails[item.id] == nil {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let img: UIImage?
+                if item.kind == .photo {
+                    img = UIImage(contentsOfFile: item.url.path)
+                } else {
+                    img = MediaStorageManager.shared.generateVideoThumbnail(url: item.url)
+                }
+                if let img {
+                    DispatchQueue.main.async {
+                        thumbnails[item.id] = img
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct MediaEditorView: View {
+    let item: MediaItem
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var edits = MediaEditSettings()
+    @State private var sourceImage: UIImage?
+    @State private var previewImage: UIImage?
+    @State private var isExporting = false
+    @State private var statusMessage: String?
+
+    private let enhancer = VideoEnhancer()
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                // Preview / Video Player
+                ZStack {
+                    Color.black
+                    if item.kind == .video {
+                        VideoPlayer(player: AVPlayer(url: item.url))
+                    } else if let img = previewImage ?? sourceImage {
+                        Image(uiImage: img)
+                            .resizable()
+                            .scaledToFit()
+                    } else {
+                        ProgressView()
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 300)
+
+                if let statusMessage {
+                    Text(statusMessage)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.green)
+                        .padding(.vertical, 6)
+                }
+
+                // Edit Controls
+                Form {
+                    Section("Framing & De-Grain") {
+                        Picker("Orientation", selection: $edits.orientation) {
+                            ForEach(ShootOrientation.allCases) { o in
+                                Text(o.displayName).tag(o)
+                            }
+                        }
+
+                        sliderRow(title: "De-Grain", value: $edits.deGrainStrength, range: 0...1)
+                        sliderRow(title: "Sharpness", value: $edits.sharpness, range: 0...1)
+                    }
+
+                    Section("Tone & Color") {
+                        sliderRow(title: "Low-Light / Exposure", value: $edits.exposure, range: -1.0...1.5)
+                        sliderRow(title: "Contrast", value: $edits.contrast, range: 0.7...1.5)
+                        sliderRow(title: "Saturation", value: $edits.saturation, range: 0.5...1.6)
+                    }
+                }
+            }
+            .navigationTitle(item.kind == .video ? "Edit Video" : "Edit Photo")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Close") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        saveEdits()
+                    } label: {
+                        if isExporting {
+                            ProgressView()
+                        } else {
+                            Text("Save Copy")
+                                .fontWeight(.semibold)
+                        }
+                    }
+                    .disabled(isExporting)
+                }
+            }
+            .onAppear { loadSource() }
+            .onChange(of: edits.orientation) { _, _ in updatePreview() }
+            .onChange(of: edits.deGrainStrength) { _, _ in updatePreview() }
+            .onChange(of: edits.sharpness) { _, _ in updatePreview() }
+            .onChange(of: edits.exposure) { _, _ in updatePreview() }
+            .onChange(of: edits.contrast) { _, _ in updatePreview() }
+            .onChange(of: edits.saturation) { _, _ in updatePreview() }
+        }
+    }
+
+    private func sliderRow(title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(String(format: "%.2f", value.wrappedValue))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Slider(value: value, in: range, step: 0.05)
+        }
+    }
+
+    private func loadSource() {
+        if item.kind == .photo {
+            sourceImage = UIImage(contentsOfFile: item.url.path)
+            updatePreview()
+        }
+    }
+
+    private func updatePreview() {
+        guard item.kind == .photo, let src = sourceImage else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let rendered = enhancer.renderEditedPhoto(src, edits: edits)
+            DispatchQueue.main.async {
+                if let rendered {
+                    previewImage = rendered
+                }
+            }
+        }
+    }
+
+    private func saveEdits() {
+        isExporting = true
+        statusMessage = nil
+        if item.kind == .photo {
+            guard let src = sourceImage,
+                  let rendered = enhancer.renderEditedPhoto(src, edits: edits) else {
+                isExporting = false
+                return
+            }
+            MediaStorageManager.shared.savePhoto(rendered) { result in
+                isExporting = false
+                switch result {
+                case .success:
+                    statusMessage = "Saved edited photo to Gallery & Photos!"
+                case .failure(let err):
+                    statusMessage = "Error: \(err.localizedDescription)"
+                }
+            }
+        } else {
+            enhancer.exportEditedVideo(sourceURL: item.url, edits: edits) { result in
+                isExporting = false
+                switch result {
+                case .success:
+                    statusMessage = "Exported edited video to Gallery & Photos!"
+                case .failure(let err):
+                    statusMessage = "Error: \(err.localizedDescription)"
+                }
+            }
+        }
+    }
+}
