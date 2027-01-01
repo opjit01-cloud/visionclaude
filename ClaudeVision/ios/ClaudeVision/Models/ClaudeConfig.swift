@@ -14,6 +14,81 @@ enum AIProvider: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum ShootOrientation: String, Codable, CaseIterable, Identifiable {
+    case portrait = "portrait"
+    case landscape = "landscape"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .portrait: return "Portrait (9:16)"
+        case .landscape: return "Landscape (16:9)"
+        }
+    }
+}
+
+enum VideoResolutionPreset: String, Codable, CaseIterable, Identifiable {
+    case native = "native"
+    case uhd3k = "3k"
+    case uhd4k = "4k"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .native: return "Native (720p)"
+        case .uhd3k: return "3K Cinema"
+        case .uhd4k: return "4K Ultra"
+        }
+    }
+
+    func dimensions(for orientation: ShootOrientation) -> (width: Int, height: Int) {
+        switch (self, orientation) {
+        case (.native, .portrait): return (720, 1280)
+        case (.native, .landscape): return (1280, 720)
+        case (.uhd3k, .portrait): return (1620, 2880)
+        case (.uhd3k, .landscape): return (2880, 1620)
+        case (.uhd4k, .portrait): return (2160, 3840)
+        case (.uhd4k, .landscape): return (3840, 2160)
+        }
+    }
+}
+
+enum StabilizationMode: String, Codable, CaseIterable, Identifiable {
+    case off = "off"
+    case standard = "standard"
+    case cinema = "cinema"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .off: return "Off"
+        case .standard: return "Standard"
+        case .cinema: return "Cinema Smooth"
+        }
+    }
+}
+
+enum DeGrainPreset: String, Codable, CaseIterable, Identifiable {
+    case off = "off"
+    case natural = "natural"
+    case nightDeGrain = "night"
+    case proClean = "pro"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .off: return "Off"
+        case .natural: return "Natural"
+        case .nightDeGrain: return "Night De-Grain"
+        case .proClean: return "Pro Clean (Max)"
+        }
+    }
+}
+
 struct ClaudeConfig: Codable {
     var gatewayHost: String = "MR-DULA-SOLUTIONS.local"
     var gatewayPort: Int = 18790
@@ -25,6 +100,13 @@ struct ClaudeConfig: Codable {
     var channelToken: String = ""
     var aiProvider: AIProvider = .anthropic
     var aiModel: String = ""
+    var shootOrientation: ShootOrientation = .portrait
+    var videoResolution: VideoResolutionPreset = .uhd4k
+    var stabilizationMode: StabilizationMode = .standard
+    var deGrainPreset: DeGrainPreset = .nightDeGrain
+    var deGrainStrength: Double = 0.65
+    var sharpnessBoost: Double = 0.55
+    var lowLightBoost: Double = 0.25
 
     init() {}
 
@@ -40,6 +122,13 @@ struct ClaudeConfig: Codable {
         channelToken = try container.decodeIfPresent(String.self, forKey: .channelToken) ?? ""
         aiProvider = try container.decodeIfPresent(AIProvider.self, forKey: .aiProvider) ?? .anthropic
         aiModel = try container.decodeIfPresent(String.self, forKey: .aiModel) ?? ""
+        shootOrientation = try container.decodeIfPresent(ShootOrientation.self, forKey: .shootOrientation) ?? .portrait
+        videoResolution = try container.decodeIfPresent(VideoResolutionPreset.self, forKey: .videoResolution) ?? .uhd4k
+        stabilizationMode = try container.decodeIfPresent(StabilizationMode.self, forKey: .stabilizationMode) ?? .standard
+        deGrainPreset = try container.decodeIfPresent(DeGrainPreset.self, forKey: .deGrainPreset) ?? .nightDeGrain
+        deGrainStrength = try container.decodeIfPresent(Double.self, forKey: .deGrainStrength) ?? 0.65
+        sharpnessBoost = try container.decodeIfPresent(Double.self, forKey: .sharpnessBoost) ?? 0.55
+        lowLightBoost = try container.decodeIfPresent(Double.self, forKey: .lowLightBoost) ?? 0.25
     }
 
     var baseURL: URL {
