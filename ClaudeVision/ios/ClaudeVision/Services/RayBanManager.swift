@@ -261,7 +261,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         let session: MWDATCamera.Stream
         do {
             let config = StreamConfiguration(
-                videoCodec: .hvc1,
+                videoCodec: .raw,
                 resolution: .high,
                 frameRate: 24
             )
@@ -335,7 +335,8 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
                         recorder.append(image: rawImage, enhancer: enhancer, config: cfg)
                     }
 
-                    let uiImage = enhancer.enhanceForPreview(rawImage, config: cfg)
+                    let needsProcessing = cfg.deGrainPreset != .off || cfg.shootOrientation != .fullWide || cfg.stabilizationMode != .off
+                    let uiImage = needsProcessing ? enhancer.enhanceForPreview(rawImage, config: cfg) : rawImage
 
                     Task { @MainActor [weak self] in
                         guard let self else { return }
