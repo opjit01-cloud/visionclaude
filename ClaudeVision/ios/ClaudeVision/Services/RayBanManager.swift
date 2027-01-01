@@ -29,6 +29,9 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     // Video Enhancement & Recording
     private let enhancer = VideoEnhancer()
     private let recorder = VideoRecorder()
+    private let previewQueue = DispatchQueue(label: "com.jeet.previewgpu", qos: .userInitiated)
+    private var isProcessingPreview = false
+    private var pendingPhotoCompletion: ((Result<URL, Error>) -> Void)?
 
     // DAT SDK (v1.2.0)
     private var deviceSession: DeviceSession?
@@ -39,6 +42,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     private var sessionErrorToken: AnyListenerToken?
     private var stateToken: AnyListenerToken?
     private var frameToken: AnyListenerToken?
+    private var photoToken: AnyListenerToken?
     private var errorToken: AnyListenerToken?
     private var deviceMonitorTask: Task<Void, Never>?
     private var registrationTask: Task<Void, Never>?
@@ -238,9 +242,9 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         let session: MWDATCamera.Stream
         do {
             let config = StreamConfiguration(
-                videoCodec: .raw,
+                videoCodec: .hvc1,
                 resolution: .high,
-                frameRate: 30
+                frameRate: 24
             )
             guard let camera = try deviceSession.addCamera(config: config) else {
                 connectionStatus = .error("Could not attach camera on glasses")
@@ -283,34 +287,56 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
             }
         }
 
-        // Video frames
+        // Video frames (decode & enhance off MainActor so stream starts fast and never lags)
         frameToken = session.videoFramePublisher.listen { [weak self] (videoFrame: VideoFrame) in
-            Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let rawImage = videoFrame.makeUIImage() else { return }
+
+            self.previewQueue.async { [weak self] in
                 guard let self else { return }
+                if self.isProcessingPreview {
+                    return
+                }
+                self.isProcessingPreview = true
+                defer { self.isProcessingPreview = false }
 
-                guard let rawImage = videoFrame.makeUIImage() else { return }
-                self.lastRawImage = rawImage
-
-                // Feed raw frame to 3K/4K recorder if recording
-                if self.isRecording {
-                    self.recorder.append(image: rawImage, enhancer: self.enhancer, config: self.videoConfig)
+                let configSnapshot = DispatchQueue.main.sync { () -> (ClaudeConfig, Bool, TimeInterval, CGFloat) in
+                    self.lastRawImage = rawImage
+                    return (self.videoConfig, self.isRecording, self.frameInterval, self.jpegQuality)
                 }
 
-                // Enhance for real-time Live Preview + Claude Vision
-                let uiImage = self.enhancer.enhanceForPreview(rawImage, config: self.videoConfig)
+                if configSnapshot.1 {
+                    self.recorder.append(image: rawImage, enhancer: self.enhancer, config: configSnapshot.0)
+                }
 
-                // Always update preview
-                self.latestImage = uiImage
-                self.frameCount += 1
+                let uiImage = self.enhancer.enhanceForPreview(rawImage, config: configSnapshot.0)
 
-                // Throttle JPEG for Claude
-                let now = Date()
-                if now.timeIntervalSince(self.lastCaptureTime) >= self.frameInterval {
-                    self.lastCaptureTime = now
-                    if let jpegData = uiImage.jpegData(compressionQuality: self.jpegQuality) {
-                        self.latestFrame = jpegData
-                        print("[RayBan] Captured JPEG frame (\(jpegData.count) bytes)")
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.latestImage = uiImage
+                    self.frameCount += 1
+
+                    let now = Date()
+                    if now.timeIntervalSince(self.lastCaptureTime) >= configSnapshot.2 {
+                        self.lastCaptureTime = now
+                        if let jpegData = uiImage.jpegData(compressionQuality: configSnapshot.3) {
+                            self.latestFrame = jpegData
+                        }
                     }
+                }
+            }
+        }
+
+        // High-res photo capture listener
+        photoToken = session.photoDataPublisher.listen { [weak self] (photoData: PhotoData) in
+            Task { @MainActor [weak self] in
+                guard let self, let completion = self.pendingPhotoCompletion else { return }
+                self.pendingPhotoCompletion = nil
+                if let img = UIImage(data: photoData.data) {
+                    let enhanced = self.enhancer.enhanceForPreview(img, config: self.videoConfig)
+                    MediaStorageManager.shared.savePhoto(enhanced, completion: completion)
+                } else {
+                    completion(.failure(NSError(domain: "RayBanManager", code: -2, userInfo: [NSLocalizedDescriptionKey: "Invalid photo data from glasses"])))
                 }
             }
         }
@@ -368,7 +394,9 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         sessionErrorToken = nil
         stateToken = nil
         frameToken = nil
+        photoToken = nil
         errorToken = nil
+        pendingPhotoCompletion = nil
         deviceMonitorTask?.cancel()
         deviceMonitorTask = nil
         stream = nil
@@ -398,6 +426,25 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     }
 
     func captureEnhancedPhoto(completion: @escaping (Result<URL, Error>) -> Void) {
+        if let stream, stream.state == .streaming {
+            pendingPhotoCompletion = completion
+            let initiated = stream.capturePhoto(format: .jpeg)
+            if initiated {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                    guard let self, let fallback = self.pendingPhotoCompletion else { return }
+                    self.pendingPhotoCompletion = nil
+                    if let source = self.lastRawImage ?? self.latestImage {
+                        let enhanced = self.enhancer.enhanceForPreview(source, config: self.videoConfig)
+                        MediaStorageManager.shared.savePhoto(enhanced, completion: fallback)
+                    } else {
+                        fallback(.failure(NSError(domain: "RayBanManager", code: -1, userInfo: [NSLocalizedDescriptionKey: "Photo capture timed out"])))
+                    }
+                }
+                return
+            }
+            pendingPhotoCompletion = nil
+        }
+
         guard let source = lastRawImage ?? latestImage else {
             completion(.failure(NSError(domain: "RayBanManager", code: -1, userInfo: [NSLocalizedDescriptionKey: "No glasses frame available yet"])))
             return
