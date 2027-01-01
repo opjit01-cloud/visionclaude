@@ -1,0 +1,65 @@
+name: Build Unsigned VisionClaude IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: "Optional custom Bundle ID (e.g. com.yourname.visionclaude)"
+        required: false
+        default: "com.claudevision.app"
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer || true
+          xcodebuild -version
+
+      - name: Update Bundle ID if customized
+        working-directory: ClaudeVision/ios
+        run: |
+          BUNDLE_ID="${{ github.event.inputs.bundle_id }}"
+          if [ -n "$BUNDLE_ID" ] && [ "$BUNDLE_ID" != "com.claudevision.app" ]; then
+            sed -i '' "s/com.claudevision.app/${BUNDLE_ID}/g" project.yml ClaudeVision.xcodeproj/project.pbxproj
+          fi
+
+      - name: Resolve Swift Package dependencies
+        working-directory: ClaudeVision/ios
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project ClaudeVision.xcodeproj \
+            -scheme ClaudeVision
+
+      - name: Build unsigned archive
+        working-directory: ClaudeVision/ios
+        run: |
+          xcodebuild archive \
+            -project ClaudeVision.xcodeproj \
+            -scheme ClaudeVision \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath build/ClaudeVision.xcarchive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package unsigned IPA
+        working-directory: ClaudeVision/ios
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/ClaudeVision.xcarchive/Products/Applications/ClaudeVision.app build/ipa/Payload/
+          cd build/ipa
+          zip -r ../../ClaudeVision-unsigned.ipa Payload
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClaudeVision-unsigned-ipa
+          path: ClaudeVision/ios/ClaudeVision-unsigned.ipa
+          retention-days: 14
