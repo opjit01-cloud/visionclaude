@@ -33,7 +33,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     // DAT SDK (v1.2.0)
     private var deviceSession: DeviceSession?
     private var camera: Camera?
-    private var stream: Stream?
+    private var stream: MWDATCamera.Stream?
     private var deviceSelector: AutoDeviceSelector?
     private var stateToken: AnyListenerToken?
     private var frameToken: AnyListenerToken?
@@ -135,7 +135,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
 
         let deviceSession = try wearables.createSession(deviceSelector: selector)
         self.deviceSession = deviceSession
-        deviceSession.start()
+        try deviceSession.start()
 
         let config = StreamConfiguration(
             videoCodec: .raw,
