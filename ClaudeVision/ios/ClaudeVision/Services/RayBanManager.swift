@@ -35,11 +35,14 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     private var camera: Camera?
     private var stream: MWDATCamera.Stream?
     private var deviceSelector: AutoDeviceSelector?
+    private var sessionStateToken: AnyListenerToken?
+    private var sessionErrorToken: AnyListenerToken?
     private var stateToken: AnyListenerToken?
     private var frameToken: AnyListenerToken?
     private var errorToken: AnyListenerToken?
     private var deviceMonitorTask: Task<Void, Never>?
     private var registrationTask: Task<Void, Never>?
+    private var lastRawImage: UIImage?
 
     private var frameInterval: TimeInterval = 1.0
     private var jpegQuality: CGFloat = 0.5
@@ -155,27 +158,56 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     }
 
     private func startSessionAndStream(wearables: any WearablesInterface, selector: AutoDeviceSelector) {
-        guard self.stream == nil else { return }
+        guard self.deviceSession == nil else { return }
 
-        let session: MWDATCamera.Stream
         do {
             let deviceSession = try wearables.createSession(deviceSelector: selector)
             self.deviceSession = deviceSession
-            try deviceSession.start()
 
-            let config = StreamConfiguration(
-                videoCodec: .raw,
-                resolution: .high,
-                frameRate: 30
-            )
-            guard let camera = try deviceSession.addCamera(config: config) else {
-                connectionStatus = .error("Could not attach camera on glasses")
-                return
+            sessionStateToken = deviceSession.statePublisher.listen { [weak self] (sessState: DeviceSessionState) in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    print("[RayBan] DeviceSession state: \(sessState)")
+                    switch sessState {
+                    case .started:
+                        self.attachCameraAndStartStream(deviceSession: deviceSession)
+                    case .stopped:
+                        self.stream?.stop()
+                        self.camera?.stop()
+                        self.stream = nil
+                        self.camera = nil
+                        self.isRunning = false
+                        self.connectionStatus = .disconnected
+                    case .idle, .starting, .paused, .stopping:
+                        self.connectionStatus = .connecting
+                    @unknown default:
+                        break
+                    }
+                }
             }
-            self.camera = camera
-            session = camera.stream
-            self.stream = session
+
+            sessionErrorToken = deviceSession.errorPublisher.listen { [weak self] (sessErr: DeviceSessionError) in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    print("[RayBan] DeviceSession error: \(sessErr)")
+                    if case .noEligibleDevice = sessErr {
+                        self.connectionStatus = .connecting
+                        self.glassesName = "Waiting for glasses (open hinges / wear them)"
+                    } else if case .deviceNotWorn = sessErr {
+                        self.connectionStatus = .error("Put on your Ray-Ban Meta glasses to stream")
+                    } else {
+                        self.connectionStatus = .error(sessErr.description)
+                    }
+                }
+            }
+
+            try deviceSession.start()
+            if deviceSession.state == .started {
+                attachCameraAndStartStream(deviceSession: deviceSession)
+            }
         } catch let err as DeviceSessionError {
+            self.sessionStateToken = nil
+            self.sessionErrorToken = nil
             self.deviceSession = nil
             self.camera = nil
             self.stream = nil
@@ -190,9 +222,37 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
             }
             return
         } catch {
+            self.sessionStateToken = nil
+            self.sessionErrorToken = nil
             self.deviceSession = nil
             self.camera = nil
             self.stream = nil
+            connectionStatus = .error(error.localizedDescription)
+            return
+        }
+    }
+
+    private func attachCameraAndStartStream(deviceSession: DeviceSession) {
+        guard self.stream == nil else { return }
+
+        let session: MWDATCamera.Stream
+        do {
+            let config = StreamConfiguration(
+                videoCodec: .raw,
+                resolution: .high,
+                frameRate: 30
+            )
+            guard let camera = try deviceSession.addCamera(config: config) else {
+                connectionStatus = .error("Could not attach camera on glasses")
+                return
+            }
+            self.camera = camera
+            session = camera.stream
+            self.stream = session
+        } catch let err as DeviceSessionError {
+            connectionStatus = .error(err.description)
+            return
+        } catch {
             connectionStatus = .error(error.localizedDescription)
             return
         }
@@ -229,6 +289,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
                 guard let self else { return }
 
                 guard let rawImage = videoFrame.makeUIImage() else { return }
+                self.lastRawImage = rawImage
 
                 // Feed raw frame to 3K/4K recorder if recording
                 if self.isRecording {
@@ -303,6 +364,8 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         stream?.stop()
         camera?.stop()
         deviceSession?.stop()
+        sessionStateToken = nil
+        sessionErrorToken = nil
         stateToken = nil
         frameToken = nil
         errorToken = nil
@@ -312,6 +375,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         camera = nil
         deviceSession = nil
         deviceSelector = nil
+        lastRawImage = nil
         isRunning = false
         connectionStatus = .disconnected
         latestFrame = nil
@@ -331,6 +395,15 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         guard isRecording else { return }
         isRecording = false
         recorder.stopAndSave(completion: completion)
+    }
+
+    func captureEnhancedPhoto(completion: @escaping (Result<URL, Error>) -> Void) {
+        guard let source = lastRawImage ?? latestImage else {
+            completion(.failure(NSError(domain: "RayBanManager", code: -1, userInfo: [NSLocalizedDescriptionKey: "No glasses frame available yet"])))
+            return
+        }
+        let enhanced = enhancer.enhanceForPreview(source, config: videoConfig)
+        MediaStorageManager.shared.savePhoto(enhanced, completion: completion)
     }
 
     func consumeFrame() -> Data? {
