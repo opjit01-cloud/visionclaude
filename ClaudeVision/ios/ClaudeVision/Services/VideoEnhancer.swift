@@ -8,7 +8,7 @@ import Photos
 
 /// GPU-accelerated (Metal + CoreImage) frame enhancer, digital stabilizer,
 /// orientation formatter (Portrait 9:16 / Landscape 16:9), and 3K/4K upscaler.
-final class VideoEnhancer {
+final class VideoEnhancer: @unchecked Sendable {
     private let context: CIContext
     private var previousSmallImage: CIImage?
     private var smoothedOffset: CGPoint = .zero
@@ -284,7 +284,7 @@ final class VideoEnhancer {
 }
 
 /// Records enhanced 3K/4K/Native frames to an MP4 (HEVC) file and saves it to the iPhone Photo Library.
-final class VideoRecorder {
+final class VideoRecorder: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.claudevision.videorecorder")
     private var writer: AVAssetWriter?
     private var input: AVAssetWriterInput?
